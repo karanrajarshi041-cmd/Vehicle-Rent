@@ -1,6 +1,6 @@
 # Roam — Vehicle Rental Management System
 
-A responsive full-stack vehicle-rental application with a React frontend, Flask REST API, and a relational SQLAlchemy database. **MySQL is supported**; a seeded SQLite database is the default so the project can be explored without installing a database server. The public website, customer portal, and administrator/staff workspace use the same live records.
+A responsive full-stack vehicle-rental application with a React frontend, Flask REST API, and a choice of databases behind one storage layer (`backend/store.py`): **Cloud Firestore on Firebase**, a seeded SQLite database (the default, so the project can be explored without installing anything), or MySQL. The public website, customer portal, and administrator/staff workspace use the same live records on whichever backend is configured, and the JSON API is identical either way.
 
 > **Demo / test use only.** The default payment provider simulates payments; it does not charge money. Razorpay test-mode integration can be enabled with your own test credentials. Live keys are deliberately rejected. The seeded people, reviews, contact details, and vehicles are illustrative. The generated vehicle imagery is illustrative, not a photograph of the exact listed model. This project needs a security, operational, legal, and payment-provider review before any real deployment.
 
@@ -145,6 +145,61 @@ The schema includes the requested users, customers, categories, branches, vehicl
 
 The schema import and concurrent booking smoke test were also exercised against MariaDB 11.8 using the MySQL protocol. Run the optional test below against your own MySQL version before deployment.
 
+## Firebase (Firestore) setup
+
+Set `DATABASE_PROVIDER=firebase` (or `DATABASE_URL=firestore://<project-id>`) and the same app runs on **Cloud Firestore** instead of SQL — no frontend or API changes, and the seeded demo works exactly as on SQLite. All data access lives in `backend/store.py` (`SqlTx` / `FirestoreTx` behind one transaction interface); record ids are Firestore document ids (opaque strings) instead of integers, and booking references like `RM-00012` become `RM-XXXXXXXX` from the document id.
+
+1. Go to the [Firebase console](https://console.firebase.google.com), create (or pick) a project, and enable **Build → Firestore Database** (production mode is fine — the shipped rules deny direct client access; see below).
+2. Create a service-account key: **Project settings → Service accounts → Generate new private key**. Save the JSON somewhere private (it is git-ignored by pattern; never commit it) and point the app at it. On a free-tier host you can instead paste the JSON into an environment variable.
+3. Configure `.env`:
+
+   ```dotenv
+   DATABASE_PROVIDER=firebase
+   FIREBASE_PROJECT_ID=your-project-id
+   FIREBASE_SERVICE_ACCOUNT_JSON=/absolute/path/to/firebase-service-account.json
+   SEED_DEMO=1
+   ```
+
+   `GOOGLE_APPLICATION_CREDENTIALS` is also honoured. Then seed and run as usual — the app creates the collections on first use (Firestore is schemaless; one-to-one collections (`customers`, `vehicle_returns`, `reviews`) are keyed by their parent document id, sessions by token hash):
+
+   ```bash
+   python -m backend.seed            # creates/uses the collections, seeds if empty
+   python -m backend.app             # or ./run_live.sh
+   ```
+
+   `GET /api/health` reports `"database": "firestore"` when this backend is active.
+4. Deploy the deny-all rules so only the server (Admin SDK, which bypasses rules) can touch the data — the browser never calls Firebase directly, and the database holds password hashes and KYC data:
+
+   ```bash
+   firebase deploy --only firestore:rules   # uses firestore.rules in this repo
+   ```
+
+### Local emulator (no Firebase account needed)
+
+```bash
+npm install -g firebase-tools   # or npx firebase-tools
+firebase emulators:start --only firestore   # ports from firebase.json
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_PROJECT_ID=demo-roam python -m backend.seed
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_PROJECT_ID=demo-roam python -m backend.app
+```
+
+### Moving an existing SQLite/MySQL database to Firestore
+
+```bash
+python -m backend.migrate_to_firebase --dry-run   # count source records first
+python -m backend.migrate_to_firebase             # copy, remapping every foreign key
+# add --reset-target to wipe the Firestore collections first, --no-sessions to skip logins
+```
+
+Then set `DATABASE_PROVIDER=firebase` and restart. Money is stored as Firestore numbers, timestamps as ISO-8601 strings (the app's naive local wall times), and licence expiry as `YYYY-MM-DD`, converting back to `Decimal`/`datetime`/`date` on read.
+
+### Firestore notes and limitations
+
+- **Booking creation is transactional on Firestore too** (a real Firestore transaction re-checks vehicle status, overlapping bookings and maintenance before writing booking + payment together), so concurrent requests still cannot double-book. Other mutations commit as atomic batches; they are not cross-checked for races the way the SQL row locks are — fine at demo scale.
+- List/filter/report queries scan the collection and filter in Python (see `backend/store.py`). That is appropriate for a demo fleet; add composite indexes/`where()` queries before scaling to a large catalogue.
+- Vehicle images and KYC documents still live on the server's filesystem (`UPLOAD_DIR` / `KYC_UPLOAD_DIR`); Firebase **Storage** is a natural follow-up for those files but is not wired up. Authentication likewise stays the app's own hashed-password + revocable-session scheme (stored in Firestore `auth_sessions`), so existing accounts keep working after migration; Firebase Auth and Realtime Database are not used.
+- The Firebase test suite (`tests/test_firebase.py`) runs the full API against an in-memory fake Firestore client (`tests/fake_firestore.py`), so `python -m pytest -q` needs no credentials or network.
+
 ## How to use the application
 
 - **Public website:** search by location, category and dates; browse all cars or bikes, filter and sort the fleet; view details and date-specific availability; contact the team.
@@ -204,7 +259,7 @@ TEST_MYSQL_URL='mysql+pymysql://user:password@127.0.0.1:3306/roam_test?charset=u
   python -m pytest tests/test_mysql_optional.py -q
 ```
 
-The backend suite covers CSRF and role/ownership checks, password hashing and reset, session revocation, server-side vehicle and driver prices, KYC upload/review/resubmission, private document permissions, licence-expiry reminders and booking restrictions, driver-inclusive late fees, overlapping and concurrent reservations, expiring holds, mock payment and PDF receipt, cancellation, returns, maintenance conflicts, reporting, image uploads, and mocked Razorpay signature/capture/refund handling.
+The backend suite covers CSRF and role/ownership checks, password hashing and reset, session revocation, server-side vehicle and driver prices, KYC upload/review/resubmission, private document permissions, licence-expiry reminders and booking restrictions, driver-inclusive late fees, overlapping and concurrent reservations, expiring holds, mock payment and PDF receipt, cancellation, returns, maintenance conflicts, reporting, image uploads, and mocked Razorpay signature/capture/refund handling. `tests/test_firebase.py` additionally runs the seeded app, booking/payment/cancellation flow, admin vehicle CRUD and session/uniqueness rules against Firestore (in-memory fake), and verifies the SQLite → Firestore migration remaps every reference.
 
 Browser tests require the API and Vite servers running with seeded demo data and mock payments:
 

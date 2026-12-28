@@ -1,0 +1,15 @@
+rules_version = '2';
+
+// Roam accesses Firestore only from the Flask server through the Firebase
+// Admin SDK (backend/firebase_db.py), which bypasses security rules.
+// Direct client/browser access is therefore denied entirely: the React app
+// never talks to Firebase directly, and no API keys are exposed to it.
+// The default open-rule behaviour of a new Firebase project is NOT safe for
+// this app (it stores password hashes, licence/KYC data and payments).
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
