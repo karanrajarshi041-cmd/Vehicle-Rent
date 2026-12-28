@@ -38,3 +38,13 @@ services:
     #     value: /var/data/uploads
     #   - key: KYC_UPLOAD_DIR
     #     value: /var/data/kyc
+    #
+    # Or use Cloud Firestore instead of the on-disk SQLite file (data then
+    # survives redeploys on the free plan, and SEED_DEMO can stay on only for
+    # the first deploy):
+    #   - key: DATABASE_PROVIDER
+    #     value: firebase
+    #   - key: FIREBASE_PROJECT_ID
+    #     value: your-project-id
+    #   - key: FIREBASE_SERVICE_ACCOUNT_JSON   # paste the service-account JSON
+    #     sync: false

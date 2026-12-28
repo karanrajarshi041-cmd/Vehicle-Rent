@@ -72,3 +72,42 @@ def create_database(url):
 def default_database_url():
     (BASE_DIR / "instance").mkdir(exist_ok=True)
     return "sqlite:///" + str(BASE_DIR / "instance" / "roam.db")
+
+
+def infer_provider(config):
+    """Pick the database backend: explicit DATABASE_PROVIDER wins, otherwise a
+    firestore:// or firebase:// DATABASE_URL selects Firebase and anything
+    else keeps the original SQL behaviour."""
+    provider = (config.get('DATABASE_PROVIDER') or os.environ.get('DATABASE_PROVIDER') or '').strip().lower()
+    if provider in ('firebase', 'firestore'):
+        return 'firebase'
+    if provider == 'sql':
+        return 'sql'
+    url = config.get('DATABASE_URL') or os.environ.get('DATABASE_URL') or ''
+    if url.startswith(('firestore://', 'firebase://')):
+        return 'firebase'
+    return 'sql'
+
+
+def create_store(config=None, firestore_client=None):
+    """Build the configured store. Returns ``(store, engine, session_factory)``;
+    the engine/session factory are ``None`` on the Firebase backend."""
+    config = config or {}
+    from .store import FirestoreStore, SqlStore
+    if infer_provider(config) == 'firebase':
+        if firestore_client is None:
+            firestore_client = config.get('FIRESTORE_CLIENT')
+        if firestore_client is None:
+            from .firebase_db import get_firestore_client
+            firestore_client = get_firestore_client(
+                project_id=config.get('FIREBASE_PROJECT_ID'),
+                service_account_json=config.get('FIREBASE_SERVICE_ACCOUNT_JSON'))
+        return FirestoreStore(firestore_client), None, None
+    url = config.get('DATABASE_URL') or os.environ.get('DATABASE_URL') or default_database_url()
+    engine, session_factory = create_database(url)
+    return SqlStore(session_factory, engine), engine, session_factory
+
+
+def create_store_from_env():
+    """Store for the CLI scripts (seed / create_admin / migration)."""
+    return create_store({})

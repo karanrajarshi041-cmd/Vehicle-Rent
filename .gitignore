@@ -2,6 +2,10 @@
 .env
 .env.*
 !.env.example
+# Firebase service-account keys (never commit)
+firebase-service-account*.json
+*-firebase-adminsdk-*.json
+.firebase/
 
 # Python
 __pycache__/
