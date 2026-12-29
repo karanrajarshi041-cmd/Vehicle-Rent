@@ -1661,4 +1661,5 @@ def create_app(config=None):
 
 
 if __name__ == '__main__':
-    create_app().run(host='0.0.0.0', port=int(os.environ.get('PORT', '5000')), debug=False)
+    _port = os.environ.get('PORT', '5000')
+    create_app().run(host='0.0.0.0', port=int(_port) if _port.isdigit() else 5000, debug=False)
