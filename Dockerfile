@@ -29,8 +29,12 @@ USER roam
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
-  CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('PORT','8000')+'/api/health', timeout=4)"
+  CMD python -c "import os,urllib.request; p=os.environ.get('PORT','8000'); p=p if p.isdigit() else '8000'; urllib.request.urlopen('http://127.0.0.1:'+p+'/api/health', timeout=4)"
 
 # One worker keeps the SQLite demo database and the in-process rate limiter coherent;
 # Gunicorn threads still serve concurrent requests. Use MySQL to scale out.
-CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT} --workers 1 --threads 4 --worker-tmp-dir /dev/shm --access-logfile - --error-logfile - 'backend.app:create_app()'"]
+# Guard the port: a dashboard PORT left blank or set to literal text (e.g. "$PORT")
+# must fall back to 8000 instead of crashing Gunicorn with
+# "Error: '' is not a valid port number" (Render 502). A real numeric PORT
+# injected by Render is used as-is.
+CMD ["sh", "-c", "port=${PORT:-8000}; case \"$port\" in *[!0-9]*|'') port=8000 ;; esac; exec gunicorn --bind 0.0.0.0:$port --workers 1 --threads 4 --worker-tmp-dir /dev/shm --access-logfile - --error-logfile - 'backend.app:create_app()'"]
